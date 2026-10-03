@@ -1,0 +1,18 @@
+# Node
+node_modules/
+frontend/node_modules/
+
+# Python
+venv/
+backend/app/venv/
+__pycache__/
+*.pyc
+backend/app/__pycache__/
+backend/app/ml/__pycache__/
+backend/app/utils/__pycache__/
+backend/app/routers/__pycache__/
+
+# Environment variables
+.env
+backend/.env
+backend/.env.example

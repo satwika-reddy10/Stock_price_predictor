@@ -1,0 +1,30 @@
+{
+  "sequence_length": 60,
+  "n_features": 19,
+  "feature_columns": [
+    "Close",
+    "EMA_9",
+    "EMA_21",
+    "EMA_50",
+    "SMA_20",
+    "SMA_50",
+    "MACD",
+    "MACD_Signal",
+    "MACD_Hist",
+    "RSI",
+    "BB_Upper",
+    "BB_Middle",
+    "BB_Lower",
+    "BB_Width",
+    "BB_Percent",
+    "Log_Return",
+    "Return_5d",
+    "Close_vs_SMA20",
+    "Close_vs_SMA50"
+  ],
+  "units": [
+    128,
+    64
+  ],
+  "dropout_rate": 0.2
+}
