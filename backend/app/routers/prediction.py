@@ -32,7 +32,18 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/stock", tags=["Model & Predictions"])
 
-MODEL_DIR = "backend/saved_models"
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+MODEL_DIR = os.getenv("MODEL_DIR")
+if not MODEL_DIR:
+    candidate_1 = os.path.join(BASE_DIR, "saved_models")
+    candidate_2 = os.path.join(BASE_DIR, "backend", "saved_models")
+    if os.path.exists(candidate_1):
+        MODEL_DIR = candidate_1
+    elif os.path.exists(candidate_2):
+        MODEL_DIR = candidate_2
+    else:
+        MODEL_DIR = candidate_1
+
 _model_cache: dict[str, StockLSTMModel] = {}
 
 
@@ -221,9 +232,11 @@ def get_analysis(ticker: str, db: Session = Depends(get_db)):
         model = get_or_load_model(ticker)
         if model:
             try:
-                p1 = model.predict_multi_horizon(df, horizon_days=1)
-                p7 = model.predict_multi_horizon(df, horizon_days=7)
-                p30 = model.predict_multi_horizon(df, horizon_days=30)
+                # Generate 30-day forecast once and slice for 1d, 7d, and 30d forecasts
+                p30_all = model.predict_multi_horizon(df, horizon_days=30)
+                p1 = p30_all[:1]
+                p7 = p30_all[:7]
+                p30 = p30_all[:30]
 
                 metric_record = (
                     db.query(ModelMetricsDB)
@@ -243,6 +256,26 @@ def get_analysis(ticker: str, db: Session = Depends(get_db)):
                 forecast_1d = PredictResponseSchema(ticker=ticker, horizon_days=1, predictions=p1, metrics=metrics_schema)
                 forecast_7d = PredictResponseSchema(ticker=ticker, horizon_days=7, predictions=p7, metrics=metrics_schema)
                 forecast_30d = PredictResponseSchema(ticker=ticker, horizon_days=30, predictions=p30, metrics=metrics_schema)
+
+                # Log predictions to PostgreSQL PredictionHistory ledger
+                try:
+                    now = datetime.utcnow()
+                    for p in p30_all:
+                        f_date = datetime.strptime(p["date"], "%Y-%m-%d").date()
+                        pred_db = PredictionHistoryDB(
+                            ticker=ticker,
+                            prediction_generated_at=now,
+                            forecast_date=f_date,
+                            horizon_days=30,
+                            predicted_price=p["predicted_price"],
+                            confidence_lower=p.get("confidence_lower"),
+                            confidence_upper=p.get("confidence_upper"),
+                        )
+                        db.add(pred_db)
+                    db.commit()
+                except Exception as db_err:
+                    logger.warning(f"Could not save prediction history to DB: {db_err}")
+                    db.rollback()
             except Exception as ex:
                 logger.warning(f"Could not generate forecasts for {ticker}: {ex}")
 

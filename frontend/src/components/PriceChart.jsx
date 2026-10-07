@@ -11,6 +11,7 @@ import {
   Filler,
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
+import { TrendingUp } from 'lucide-react';
 
 ChartJS.register(
   CategoryScale,
@@ -35,20 +36,23 @@ export default function PriceChart({ history }) {
       {
         label: 'Historical Close ($)',
         data: closes,
-        borderColor: '#38bdf8',
-        borderWidth: 2,
+        borderColor: '#443025', // Deep mocha for crisp line contrast (#443025)
+        borderWidth: 2.2,
         backgroundColor: (context) => {
           const ctx = context.chart.ctx;
-          const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-          gradient.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
-          gradient.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+          const gradient = ctx.createLinearGradient(0, 0, 0, 320);
+          gradient.addColorStop(0, 'rgba(222, 231, 176, 0.65)'); // Matcha (#DEE7B0)
+          gradient.addColorStop(0.7, 'rgba(222, 231, 176, 0.15)');
+          gradient.addColorStop(1, 'rgba(248, 246, 244, 0.0)');
           return gradient;
         },
         fill: true,
-        tension: 0.3,
+        tension: 0.25,
         pointRadius: 0,
-        pointHoverRadius: 4,
-        pointHoverBackgroundColor: '#38bdf8',
+        pointHoverRadius: 5,
+        pointHoverBackgroundColor: '#DEE7B0',
+        pointHoverBorderColor: '#443025',
+        pointHoverBorderWidth: 2,
       },
     ],
   };
@@ -59,13 +63,16 @@ export default function PriceChart({ history }) {
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#0d1520',
-        borderColor: 'rgba(56, 189, 248, 0.2)',
+        backgroundColor: '#443025', // Deep mocha (#443025)
+        borderColor: '#DEE7B0', // Matcha accent (#DEE7B0)
         borderWidth: 1,
-        titleColor: '#94a3b8',
-        bodyColor: '#e2e8f0',
-        titleFont: { family: 'Space Mono', size: 11 },
-        bodyFont: { family: 'Space Mono', size: 12 },
+        titleColor: '#C3B3A7',
+        bodyColor: '#F8F6F4',
+        titleFont: { family: 'JetBrains Mono', size: 11 },
+        bodyFont: { family: 'JetBrains Mono', size: 13, weight: 'bold' },
+        padding: 10,
+        cornerRadius: 10,
+        displayColors: false,
         callbacks: {
           label: (context) => ` Close: $${context.parsed.y.toFixed(2)}`,
         },
@@ -73,15 +80,15 @@ export default function PriceChart({ history }) {
     },
     scales: {
       x: {
-        grid: { color: 'rgba(99, 179, 237, 0.05)' },
-        ticks: { color: '#64748b', font: { family: 'Space Mono', size: 10 }, maxTicksLimit: 8 },
+        grid: { color: 'rgba(88, 70, 58, 0.06)' },
+        ticks: { color: '#8f7765', font: { family: 'JetBrains Mono', size: 10 }, maxTicksLimit: 7 },
       },
       y: {
         position: 'right',
-        grid: { color: 'rgba(99, 179, 237, 0.05)' },
+        grid: { color: 'rgba(88, 70, 58, 0.06)' },
         ticks: {
-          color: '#64748b',
-          font: { family: 'Space Mono', size: 10 },
+          color: '#8f7765',
+          font: { family: 'JetBrains Mono', size: 10 },
           callback: (value) => `$${value.toFixed(0)}`,
         },
       },
@@ -89,13 +96,19 @@ export default function PriceChart({ history }) {
   };
 
   return (
-    <div className="bg-[#0d1520] border border-sky-500/10 rounded-2xl p-6 shadow-xl">
+    <div className="glass-card p-6 relative">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="font-mono text-xs text-slate-400 uppercase tracking-widest">
-            HISTORICAL PRICE CHART · 90 TRADING DAYS
-          </h3>
-          <p className="text-xs text-slate-500 mt-1">OHLCV Historical Close prices from yfinance</p>
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-matcha-600" />
+            <h3 className="font-mono text-xs text-mocha-600 font-bold uppercase tracking-wider">
+              HISTORICAL PRICE · 90 TRADING SESSIONS
+            </h3>
+          </div>
+          <p className="text-xs text-mocha-500 mt-1">OHLCV Historical Close from Yahoo Finance</p>
+        </div>
+        <div className="px-2.5 py-1 rounded-full bg-matcha-100 text-matcha-800 border border-matcha-300 font-mono text-[11px] font-medium">
+          Daily Close
         </div>
       </div>
       <div className="h-64 sm:h-80 relative">

@@ -1,6 +1,22 @@
 import React from 'react';
-import Dashboard from './pages/Dashboard';
+import { RouterProvider, useRouter } from './router';
+import Home from './pages/Home';
+import StockPage from './pages/StockPage';
+
+function AppRoutes() {
+  const { ticker } = useRouter();
+
+  if (ticker) {
+    return <StockPage ticker={ticker} />;
+  }
+
+  return <Home />;
+}
 
 export default function App() {
-  return <Dashboard />;
+  return (
+    <RouterProvider>
+      <AppRoutes />
+    </RouterProvider>
+  );
 }

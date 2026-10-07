@@ -25,6 +25,15 @@ from app.utils.indicators import compute_all_indicators
 logger = logging.getLogger(__name__)
 
 
+@tf.function(reduce_retracing=True)
+def _fast_point_forward(model, X_input):
+    return model(X_input, training=False)
+
+@tf.function(reduce_retracing=True)
+def _fast_mc_forward(model, X_batch):
+    return model(X_batch, training=True)
+
+
 class StockLSTMModel:
     """
     Bidirectional LSTM Deep Learning Model for multi-step stock price forecasting.
@@ -215,8 +224,9 @@ class StockLSTMModel:
         predictions = []
 
         for step_idx, f_date in enumerate(future_dates):
-            # Create dynamic DataFrame from accumulated Close series
-            temp_df = pd.DataFrame({"Close": close_series})
+            # Create dynamic DataFrame from recent window of accumulated Close series (tail 150)
+            recent_close = close_series[-150:] if len(close_series) > 150 else close_series
+            temp_df = pd.DataFrame({"Close": recent_close})
             temp_df = compute_all_indicators(temp_df)
 
             if len(temp_df) < self.sequence_length:
@@ -228,22 +238,20 @@ class StockLSTMModel:
             scaled_seq = self.feature_scaler.transform(recent_features)
             X_input = scaled_seq.reshape(1, self.sequence_length, self.n_features)
 
-            # Point prediction
-            pred_scaled = self.model.predict(X_input, verbose=0)[0, 0]
+            # Point prediction (compiled tf.function for native execution speed)
+            pred_scaled = float(_fast_point_forward(self.model, X_input).numpy()[0, 0])
 
             dummy = np.zeros((1, self.n_features))
             dummy[0, close_idx] = pred_scaled
             pred_price = float(self.feature_scaler.inverse_transform(dummy)[0, close_idx])
 
-            # Monte Carlo Dropout sampling for uncertainty bounds
-            mc_preds = []
-            for _ in range(50):
-                mc_scaled = self.model(X_input, training=True).numpy()[0, 0]
-                dummy_mc = np.zeros((1, self.n_features))
-                dummy_mc[0, close_idx] = mc_scaled
-                mc_preds.append(self.feature_scaler.inverse_transform(dummy_mc)[0, close_idx])
+            # Batched Monte Carlo Dropout sampling for uncertainty bounds (50 samples in 1 compiled pass)
+            X_batch = np.repeat(X_input, 50, axis=0)
+            mc_scaled_batch = _fast_mc_forward(self.model, X_batch).numpy()[:, 0]
+            dummy_mc = np.zeros((50, self.n_features))
+            dummy_mc[:, close_idx] = mc_scaled_batch
+            mc_preds = self.feature_scaler.inverse_transform(dummy_mc)[:, close_idx]
 
-            mc_preds = np.array(mc_preds)
             lower_bound = float(np.percentile(mc_preds, 5))
             upper_bound = float(np.percentile(mc_preds, 95))
 

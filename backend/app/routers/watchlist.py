@@ -14,13 +14,16 @@ from app.utils.data_fetcher import fetch_stock_data
 router = APIRouter(prefix="/api/watchlist", tags=["Watchlist"])
 
 
+from concurrent.futures import ThreadPoolExecutor
+
 @router.get("", response_model=List[WatchlistResponseSchema])
 def get_watchlist(db: Session = Depends(get_db)):
-    """Fetch user watchlist from PostgreSQL with live quotes."""
+    """Fetch user watchlist from PostgreSQL with live quotes in parallel."""
     items = db.query(WatchlistDB).order_by(WatchlistDB.added_at.desc()).all()
-    response = []
+    if not items:
+        return []
 
-    for item in items:
+    def fetch_item_quote(item):
         current_price = None
         change_pct = None
         try:
@@ -33,16 +36,18 @@ def get_watchlist(db: Session = Depends(get_db)):
         except Exception:
             pass
 
-        response.append(
-            WatchlistResponseSchema(
-                id=item.id,
-                ticker=item.ticker,
-                added_at=item.added_at,
-                notes=item.notes,
-                current_price=current_price,
-                change_pct=change_pct,
-            )
+        return WatchlistResponseSchema(
+            id=item.id,
+            ticker=item.ticker,
+            added_at=item.added_at,
+            notes=item.notes,
+            current_price=current_price,
+            change_pct=change_pct,
         )
+
+    with ThreadPoolExecutor(max_workers=min(10, len(items))) as executor:
+        response = list(executor.map(fetch_item_quote, items))
+
     return response
 
 

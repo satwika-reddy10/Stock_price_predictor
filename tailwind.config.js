@@ -1,0 +1,71 @@
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: [
+    "./frontend/index.html",
+    "./frontend/src/**/*.{js,ts,jsx,tsx}",
+    "./index.html",
+    "./src/**/*.{js,ts,jsx,tsx}",
+  ],
+  theme: {
+    extend: {
+      colors: {
+        matcha: {
+          50: '#f8faf2',
+          100: '#edf2dc',
+          200: '#dce5be',
+          300: '#c4d1a0',
+          400: '#a7b87c',
+          500: '#8a9f5d',
+          600: '#6d8144',
+          700: '#526332',
+          800: '#3a4623',
+          900: '#252e16',
+        },
+        mocha: {
+          50: '#faf7f5',
+          100: '#f2ede8',
+          200: '#e6ded5',
+          300: '#d0c2b4',
+          400: '#b09c8b',
+          500: '#8f7765',
+          600: '#715c4d',
+          700: '#58463a',
+          800: '#3d3027',
+          900: '#281f19',
+          950: '#1b1410',
+        },
+        blush: {
+          50: '#fdf7f8',
+          100: '#faeff1',
+          200: '#f7dde2',
+          300: '#eec2cb',
+          400: '#df99a8',
+          500: '#c56b80',
+          600: '#a84c62',
+          700: '#88394b',
+        },
+        cream: {
+          50: '#ffffff',
+          100: '#fcfaf7',
+          200: '#f7f4ee',
+          300: '#ede8dd',
+        },
+      },
+      fontFamily: {
+        serif: ['Fraunces', 'Georgia', 'serif'],
+        sans: ['DM Sans', 'Inter', 'sans-serif'],
+        mono: ['JetBrains Mono', 'Space Mono', 'monospace'],
+      },
+      boxShadow: {
+        '2xs': '0 1px 2px 0 rgba(61, 48, 39, 0.05)',
+        'xs': '0 1px 3px 0 rgba(61, 48, 39, 0.08)',
+        'soft': '0 10px 30px -10px rgba(61, 48, 39, 0.08)',
+        'card': '0 18px 40px -20px rgba(61, 48, 39, 0.10)',
+        'elevated': '0 24px 60px -25px rgba(61, 48, 39, 0.16)',
+        'matcha-glow': '0 0 25px -5px rgba(196, 209, 160, 0.5)',
+        'blush-glow': '0 0 25px -5px rgba(247, 221, 226, 0.6)',
+      },
+    },
+  },
+  plugins: [],
+}
