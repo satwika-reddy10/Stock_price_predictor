@@ -58,10 +58,10 @@ export default function PredictionHistory({ historyLogs }) {
                 <td className="py-2.5 px-3 text-mocha-700">{row.forecast_date}</td>
                 <td className="py-2.5 px-3 text-mocha-500">{row.horizon_days}d</td>
                 <td className="py-2.5 px-3 text-right font-semibold text-mocha-900 num">
-                  ${row.predicted_price.toFixed(2)}
+                  {row.predicted_price != null ? `$${row.predicted_price.toFixed(2)}` : '—'}
                 </td>
                 <td className="py-2.5 px-3 text-right text-mocha-700 num">
-                  {row.actual_price ? `$${row.actual_price.toFixed(2)}` : <span className="text-mocha-400 italic">Pending</span>}
+                  {row.actual_price != null ? `$${row.actual_price.toFixed(2)}` : <span className="text-mocha-400 italic">Pending</span>}
                 </td>
                 <td className="py-2.5 px-3 text-right num">
                   {row.error_pct !== null && row.error_pct !== undefined ? (

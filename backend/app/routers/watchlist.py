@@ -2,6 +2,8 @@
 FastAPI Router: Watchlist Management (PostgreSQL-backed)
 """
 
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -9,12 +11,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models_db import WatchlistDB
 from app.schemas import WatchlistCreateSchema, WatchlistResponseSchema
-from app.utils.data_fetcher import fetch_stock_data
+from app.utils.data_fetcher import get_quick_quote
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/watchlist", tags=["Watchlist"])
 
-
-from concurrent.futures import ThreadPoolExecutor
 
 @router.get("", response_model=List[WatchlistResponseSchema])
 def get_watchlist(db: Session = Depends(get_db)):
@@ -27,14 +29,11 @@ def get_watchlist(db: Session = Depends(get_db)):
         current_price = None
         change_pct = None
         try:
-            df = fetch_stock_data(item.ticker, period="5d")
-            if len(df) >= 2:
-                latest = float(df["Close"].iloc[-1])
-                prev = float(df["Close"].iloc[-2])
-                current_price = round(latest, 2)
-                change_pct = round(((latest - prev) / prev) * 100, 2)
-        except Exception:
-            pass
+            q = get_quick_quote(item.ticker)
+            current_price = q["current_price"]
+            change_pct = q["change_pct"]
+        except Exception as e:
+            logger.warning(f"Could not fetch quote for watchlist ticker '{item.ticker}': {e}")
 
         return WatchlistResponseSchema(
             id=item.id,
@@ -55,6 +54,8 @@ def get_watchlist(db: Session = Depends(get_db)):
 def add_to_watchlist(payload: WatchlistCreateSchema, db: Session = Depends(get_db)):
     """Add a stock ticker to PostgreSQL watchlist."""
     ticker = payload.ticker.upper().strip()
+    if not ticker:
+        raise HTTPException(status_code=400, detail="Ticker symbol cannot be empty.")
 
     existing = db.query(WatchlistDB).filter(WatchlistDB.ticker == ticker).first()
     if existing:
@@ -65,7 +66,23 @@ def add_to_watchlist(payload: WatchlistCreateSchema, db: Session = Depends(get_d
     db.commit()
     db.refresh(item)
 
-    return WatchlistResponseSchema.model_validate(item)
+    current_price = None
+    change_pct = None
+    try:
+        q = get_quick_quote(ticker)
+        current_price = q["current_price"]
+        change_pct = q["change_pct"]
+    except Exception:
+        pass
+
+    return WatchlistResponseSchema(
+        id=item.id,
+        ticker=item.ticker,
+        added_at=item.added_at,
+        notes=item.notes,
+        current_price=current_price,
+        change_pct=change_pct,
+    )
 
 
 @router.delete("/{ticker}", status_code=status.HTTP_204_NO_CONTENT)

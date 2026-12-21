@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Navbar from '../components/Navbar';
 import StockSearch from '../components/StockSearch';
 import StockHeader from '../components/StockHeader';
@@ -18,78 +18,118 @@ import {
   removeFromWatchlist,
   getPredictionHistory,
 } from '../api/stockApi';
-import { ArrowLeft, RefreshCw, AlertTriangle, Search, Home as HomeIcon } from 'lucide-react';
+import { ArrowLeft, AlertTriangle } from 'lucide-react';
 
 export default function StockPage({ ticker: propTicker }) {
   const { ticker: routeTicker, navigate } = useRouter();
   const activeTicker = (propTicker || routeTicker || 'AAPL').toUpperCase();
 
   const [loading, setLoading] = useState(true);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [training, setTraining] = useState(false);
   const [trainStatus, setTrainStatus] = useState('');
+  const [trainError, setTrainError] = useState(false);
   const [error, setError] = useState('');
+  const [watchlistError, setWatchlistError] = useState('');
 
   // Dashboard Data State
   const [analysisData, setAnalysisData] = useState(null);
   const [watchlist, setWatchlist] = useState([]);
   const [historyLogs, setHistoryLogs] = useState([]);
 
-  // Fetch data whenever activeTicker changes
-  useEffect(() => {
-    if (activeTicker) {
-      loadStockData(activeTicker);
-      fetchHistoryLogs(activeTicker);
-      fetchWatchlist();
-    }
-  }, [activeTicker]);
-
-  const fetchWatchlist = async () => {
+  const fetchWatchlist = useCallback(async (signal) => {
     try {
-      const data = await getWatchlist();
-      setWatchlist(data || []);
+      const data = await getWatchlist(signal);
+      if (!signal?.aborted) {
+        setWatchlist(data || []);
+        setWatchlistError('');
+      }
     } catch (err) {
-      console.warn('Watchlist fetch failed:', err);
+      if (!signal?.aborted && err.name !== 'CanceledError') {
+        console.warn('Watchlist fetch failed:', err);
+        setWatchlistError('Could not refresh watchlist.');
+      }
     }
-  };
+  }, []);
 
-  const fetchHistoryLogs = async (t) => {
+  const fetchHistoryLogs = useCallback(async (t, signal) => {
     try {
-      const data = await getPredictionHistory(t, 20);
-      setHistoryLogs(data || []);
+      const data = await getPredictionHistory(t, 20, signal);
+      if (!signal?.aborted) {
+        setHistoryLogs(data || []);
+      }
     } catch (err) {
-      console.warn('Prediction history fetch failed:', err);
+      if (!signal?.aborted && err.name !== 'CanceledError') {
+        console.warn('Prediction history fetch failed:', err);
+      }
     }
-  };
+  }, []);
 
-  const loadStockData = async (t) => {
+  const loadStockData = useCallback(async (t, signal) => {
     setLoading(true);
+    setElapsedSec(0);
     setError('');
     setTrainStatus('');
+    setTrainError(false);
+    setAnalysisData(null);
     try {
-      const data = await getStockAnalysis(t);
-      setAnalysisData(data);
+      const data = await getStockAnalysis(t, signal);
+      if (!signal?.aborted) {
+        setAnalysisData(data);
+      }
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-        err.message ||
-        `Unable to fetch market data and signals for "${t}". Please verify the symbol or try again.`
-      );
+      if (!signal?.aborted && err.name !== 'CanceledError') {
+        const msg =
+          err.code === 'ECONNABORTED'
+            ? `Request for "${t}" timed out. Please try again.`
+            : err.response?.data?.detail ||
+              err.message ||
+              `Unable to fetch market data and signals for "${t}". Please verify the symbol or try again.`;
+        setError(msg);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
+
+  // Fetch data in parallel whenever activeTicker changes (with cancellation guard)
+  useEffect(() => {
+    if (!activeTicker) return;
+    const controller = new AbortController();
+    setHistoryLogs([]);
+    setWatchlistError('');
+    loadStockData(activeTicker, controller.signal);
+    fetchHistoryLogs(activeTicker, controller.signal);
+    fetchWatchlist(controller.signal);
+    return () => controller.abort();
+  }, [activeTicker, loadStockData, fetchHistoryLogs, fetchWatchlist]);
+
+  // Show live elapsed timer while fetching so user knows progress is active
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [loading]);
 
   const handleTrainModel = async () => {
     if (!activeTicker) return;
     setTraining(true);
+    setTrainError(false);
     setTrainStatus('Training Bidirectional LSTM neural network on historical trading sessions...');
     try {
       const res = await trainStockModel(activeTicker, 80);
       setTrainStatus(`Model converged successfully in ${res.epochs_run} epochs! Refreshing predictions...`);
-      // Reload analysis data with new model forecasts
-      await loadStockData(activeTicker);
-      await fetchHistoryLogs(activeTicker);
+      await Promise.all([
+        loadStockData(activeTicker),
+        fetchHistoryLogs(activeTicker),
+      ]);
+      setTrainStatus(`Model converged successfully in ${res.epochs_run} epochs!`);
     } catch (err) {
+      setTrainError(true);
       setTrainStatus(`Training failed: ${err.response?.data?.detail || err.message}`);
     } finally {
       setTraining(false);
@@ -98,6 +138,7 @@ export default function StockPage({ ticker: propTicker }) {
 
   const handleToggleWatchlist = async () => {
     if (!activeTicker) return;
+    setWatchlistError('');
     const inList = watchlist.some((w) => w.ticker === activeTicker);
     try {
       if (inList) {
@@ -105,9 +146,25 @@ export default function StockPage({ ticker: propTicker }) {
       } else {
         await addToWatchlist(activeTicker, 'Tracked stock');
       }
-      fetchWatchlist();
+      await fetchWatchlist();
     } catch (err) {
-      console.error('Watchlist toggle failed:', err);
+      const msg = err.response?.data?.detail || err.message || 'Watchlist update failed.';
+      setWatchlistError(msg);
+    }
+  };
+
+  const handleAddWatchlist = async (t, notes) => {
+    await addToWatchlist(t, notes);
+    await fetchWatchlist();
+  };
+
+  const handleRemoveWatchlist = async (t) => {
+    setWatchlistError('');
+    try {
+      await removeFromWatchlist(t);
+      await fetchWatchlist();
+    } catch (err) {
+      setWatchlistError(err.response?.data?.detail || err.message || 'Failed to remove ticker.');
     }
   };
 
@@ -172,14 +229,32 @@ export default function StockPage({ ticker: propTicker }) {
         {loading && !analysisData && (
           <div className="glass-card text-center py-24 space-y-4">
             <div className="w-10 h-10 border-[3px] border-matcha-400 border-t-mocha-900 rounded-full animate-spin mx-auto"></div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <p className="font-serif text-lg font-medium text-mocha-900">
-                Fetching Real-Time Market Data for ${activeTicker}...
+                Fetching Market Data for ${activeTicker}...
               </p>
               <p className="text-xs font-mono text-mocha-500">
-                Downloading OHLCV price history & computing Close-derived indicator features
+                Downloading OHLCV price history, computing RSI / MACD / Bollinger Bands & loading Bi-LSTM forecasts
               </p>
+              {elapsedSec > 0 && (
+                <p className="text-[11px] font-mono text-mocha-400">
+                  Elapsed: {elapsedSec}s
+                </p>
+              )}
             </div>
+          </div>
+        )}
+
+        {/* Watchlist Error Banner */}
+        {watchlistError && (
+          <div className="p-3.5 bg-blush-100 border border-blush-300 rounded-xl text-blush-800 text-xs font-mono flex items-center justify-between gap-2">
+            <span>{watchlistError}</span>
+            <button
+              onClick={() => setWatchlistError('')}
+              className="text-blush-700 hover:text-blush-900 font-bold cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -209,6 +284,7 @@ export default function StockPage({ ticker: propTicker }) {
                   onTrain={handleTrainModel}
                   training={training}
                   trainStatus={trainStatus}
+                  trainError={trainError}
                 />
               </div>
               <div>
@@ -221,14 +297,8 @@ export default function StockPage({ ticker: propTicker }) {
               <Watchlist
                 watchlist={watchlist}
                 onSelectTicker={handleSelectTicker}
-                onRemove={async (t) => {
-                  await removeFromWatchlist(t);
-                  fetchWatchlist();
-                }}
-                onAdd={async (t, notes) => {
-                  await addToWatchlist(t, notes);
-                  fetchWatchlist();
-                }}
+                onRemove={handleRemoveWatchlist}
+                onAdd={handleAddWatchlist}
               />
               <PredictionHistory historyLogs={historyLogs} />
             </div>

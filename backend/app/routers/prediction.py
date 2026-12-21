@@ -3,8 +3,11 @@ FastAPI Router: Bi-LSTM Training, Multi-Horizon Forecasting & Analysis
 """
 
 import os
+import time
 import logging
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -45,6 +48,25 @@ if not MODEL_DIR:
         MODEL_DIR = candidate_1
 
 _model_cache: dict[str, StockLSTMModel] = {}
+_analysis_cache: dict[str, tuple[float, AnalysisResponseSchema]] = {}
+_analysis_cache_lock = Lock()
+_analysis_inflight_locks: dict[str, Lock] = {}
+_analysis_inflight_guard = Lock()
+ANALYSIS_CACHE_TTL = 180  # 3 minutes
+
+
+def _get_analysis_lock(ticker: str) -> Lock:
+    with _analysis_inflight_guard:
+        lock = _analysis_inflight_locks.get(ticker)
+        if lock is None:
+            lock = Lock()
+            _analysis_inflight_locks[ticker] = lock
+        return lock
+
+
+def _invalidate_analysis_cache(ticker: str):
+    with _analysis_cache_lock:
+        _analysis_cache.pop(ticker.upper().strip(), None)
 
 
 def get_or_load_model(ticker: str) -> StockLSTMModel | None:
@@ -95,6 +117,7 @@ def train_model(
         model_path = os.path.join(MODEL_DIR, ticker)
         model.save(model_path)
         _model_cache[ticker] = model
+        _invalidate_analysis_cache(ticker)
 
         # Log metrics to PostgreSQL
         db_metrics = ModelMetricsDB(
@@ -187,6 +210,8 @@ def predict_stock(
             predictions=predictions,
             metrics=metrics_schema,
         )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.exception(f"Prediction failed for {ticker}")
         raise HTTPException(status_code=500, detail=f"Prediction failed: {str(e)}")
@@ -195,101 +220,149 @@ def predict_stock(
 @router.get("/{ticker}/analysis", response_model=AnalysisResponseSchema)
 def get_analysis(ticker: str, db: Session = Depends(get_db)):
     """Comprehensive analysis endpoint aggregating info, history, UI indicators, and 1/7/30 day forecasts."""
-    ticker = ticker.upper()
-    try:
-        df = fetch_stock_data(ticker, period="2y")
-        info = get_stock_info(ticker)
-        latest = df.iloc[-1]
-        prev = df.iloc[-2]
-        change = float(latest["Close"] - prev["Close"])
-        change_pct = float(change / prev["Close"] * 100)
+    ticker = ticker.upper().strip()
 
-        info_schema = StockInfoSchema(
-            ticker=ticker,
-            name=info.get("name", ticker),
-            sector=info.get("sector", "N/A"),
-            industry=info.get("industry", "N/A"),
-            current_price=round(float(latest["Close"]), 2),
-            change=round(change, 2),
-            change_pct=round(change_pct, 2),
-            volume=int(latest["Volume"]) if "Volume" in latest else 0,
-            market_cap=info.get("market_cap", 0),
-            pe_ratio=info.get("pe_ratio", None),
-            fifty_two_week_high=info.get("52w_high", None),
-            fifty_two_week_low=info.get("52w_low", None),
-            last_updated=df.index[-1].strftime("%Y-%m-%d"),
-        )
+    # Fast cache hit (prevents duplicate downloads/inferences from React StrictMode or repeat clicks)
+    now_ts = time.time()
+    with _analysis_cache_lock:
+        cached = _analysis_cache.get(ticker)
+        if cached and (now_ts - cached[0]) < ANALYSIS_CACHE_TTL:
+            return cached[1]
 
-        history = generate_price_history(df, days=90)
-        ui_indicators = get_ui_indicators(df, days=90)
+    ticker_lock = _get_analysis_lock(ticker)
+    with ticker_lock:
+        now_ts = time.time()
+        with _analysis_cache_lock:
+            cached = _analysis_cache.get(ticker)
+            if cached and (now_ts - cached[0]) < ANALYSIS_CACHE_TTL:
+                return cached[1]
 
-        # Retrieve model & forecasts if available
-        forecast_1d = None
-        forecast_7d = None
-        forecast_30d = None
-        metrics_schema = None
+        try:
+            # Fetch price history and company metadata in parallel
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                df_future = executor.submit(fetch_stock_data, ticker, "2y")
+                info_future = executor.submit(get_stock_info, ticker)
+                df = df_future.result()
+                info = info_future.result()
 
-        model = get_or_load_model(ticker)
-        if model:
-            try:
-                # Generate 30-day forecast once and slice for 1d, 7d, and 30d forecasts
-                p30_all = model.predict_multi_horizon(df, horizon_days=30)
-                p1 = p30_all[:1]
-                p7 = p30_all[:7]
-                p30 = p30_all[:30]
+            latest = df.iloc[-1]
+            prev = df.iloc[-2] if len(df) >= 2 else latest
+            prev_close = float(prev["Close"])
+            latest_close = float(latest["Close"])
+            change = latest_close - prev_close
+            change_pct = (change / prev_close * 100) if prev_close else 0.0
 
-                metric_record = (
-                    db.query(ModelMetricsDB)
-                    .filter(ModelMetricsDB.ticker == ticker)
-                    .order_by(ModelMetricsDB.trained_at.desc())
-                    .first()
-                )
-                if metric_record:
-                    metrics_schema = ModelMetricsSchema(
-                        rmse=metric_record.rmse,
-                        mae=metric_record.mae,
-                        mape=metric_record.mape,
-                        r2=metric_record.r2,
-                        directional_accuracy=metric_record.directional_accuracy,
-                    )
+            recent_year = df.tail(252)
+            fallback_52w_high = round(float(recent_year["High"].max()), 2) if "High" in recent_year else None
+            fallback_52w_low = round(float(recent_year["Low"].min()), 2) if "Low" in recent_year else None
 
-                forecast_1d = PredictResponseSchema(ticker=ticker, horizon_days=1, predictions=p1, metrics=metrics_schema)
-                forecast_7d = PredictResponseSchema(ticker=ticker, horizon_days=7, predictions=p7, metrics=metrics_schema)
-                forecast_30d = PredictResponseSchema(ticker=ticker, horizon_days=30, predictions=p30, metrics=metrics_schema)
+            info_schema = StockInfoSchema(
+                ticker=ticker,
+                name=info.get("name", ticker),
+                sector=info.get("sector", "N/A"),
+                industry=info.get("industry", "N/A"),
+                current_price=round(latest_close, 2),
+                change=round(change, 2),
+                change_pct=round(change_pct, 2),
+                volume=int(latest["Volume"]) if "Volume" in latest else 0,
+                market_cap=info.get("market_cap", 0),
+                pe_ratio=info.get("pe_ratio", None),
+                fifty_two_week_high=info.get("52w_high") or fallback_52w_high,
+                fifty_two_week_low=info.get("52w_low") or fallback_52w_low,
+                last_updated=df.index[-1].strftime("%Y-%m-%d"),
+            )
 
-                # Log predictions to PostgreSQL PredictionHistory ledger
+            history = generate_price_history(df, days=90)
+            ui_indicators = get_ui_indicators(df, days=90)
+
+            # Retrieve model & forecasts if available
+            forecast_1d = None
+            forecast_7d = None
+            forecast_30d = None
+            metrics_schema = None
+
+            model = get_or_load_model(ticker)
+            if model:
                 try:
-                    now = datetime.utcnow()
-                    for p in p30_all:
-                        f_date = datetime.strptime(p["date"], "%Y-%m-%d").date()
-                        pred_db = PredictionHistoryDB(
-                            ticker=ticker,
-                            prediction_generated_at=now,
-                            forecast_date=f_date,
-                            horizon_days=30,
-                            predicted_price=p["predicted_price"],
-                            confidence_lower=p.get("confidence_lower"),
-                            confidence_upper=p.get("confidence_upper"),
-                        )
-                        db.add(pred_db)
-                    db.commit()
-                except Exception as db_err:
-                    logger.warning(f"Could not save prediction history to DB: {db_err}")
-                    db.rollback()
-            except Exception as ex:
-                logger.warning(f"Could not generate forecasts for {ticker}: {ex}")
+                    # Generate 30-day forecast once and slice for 1d, 7d, and 30d forecasts
+                    p30_all = model.predict_multi_horizon(df, horizon_days=30)
+                    p1 = p30_all[:1]
+                    p7 = p30_all[:7]
+                    p30 = p30_all[:30]
 
-        return AnalysisResponseSchema(
-            ticker=ticker,
-            info=info_schema,
-            price_history=history,
-            indicators=ui_indicators,
-            forecast_1d=forecast_1d,
-            forecast_7d=forecast_7d,
-            forecast_30d=forecast_30d,
-            metrics=metrics_schema,
-            timestamp=datetime.utcnow().isoformat(),
-        )
-    except Exception as e:
-        logger.exception(f"Analysis failed for {ticker}")
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+                    metric_record = (
+                        db.query(ModelMetricsDB)
+                        .filter(ModelMetricsDB.ticker == ticker)
+                        .order_by(ModelMetricsDB.trained_at.desc())
+                        .first()
+                    )
+                    if metric_record:
+                        metrics_schema = ModelMetricsSchema(
+                            rmse=metric_record.rmse,
+                            mae=metric_record.mae,
+                            mape=metric_record.mape,
+                            r2=metric_record.r2,
+                            directional_accuracy=metric_record.directional_accuracy,
+                        )
+
+                    forecast_1d = PredictResponseSchema(ticker=ticker, horizon_days=1, predictions=p1, metrics=metrics_schema)
+                    forecast_7d = PredictResponseSchema(ticker=ticker, horizon_days=7, predictions=p7, metrics=metrics_schema)
+                    forecast_30d = PredictResponseSchema(ticker=ticker, horizon_days=30, predictions=p30, metrics=metrics_schema)
+
+                    # Log predictions to PostgreSQL PredictionHistory ledger (deduplicated per day)
+                    try:
+                        now = datetime.utcnow()
+                        start_of_day = datetime(now.year, now.month, now.day)
+                        existing_dates = {
+                            row[0]
+                            for row in db.query(PredictionHistoryDB.forecast_date)
+                            .filter(
+                                PredictionHistoryDB.ticker == ticker,
+                                PredictionHistoryDB.prediction_generated_at >= start_of_day,
+                                PredictionHistoryDB.prediction_generated_at < start_of_day + timedelta(days=1),
+                            )
+                            .all()
+                        }
+                        new_rows = []
+                        for p in p30_all:
+                            f_date = datetime.strptime(p["date"], "%Y-%m-%d").date()
+                            if f_date not in existing_dates:
+                                new_rows.append(
+                                    PredictionHistoryDB(
+                                        ticker=ticker,
+                                        prediction_generated_at=now,
+                                        forecast_date=f_date,
+                                        horizon_days=30,
+                                        predicted_price=p["predicted_price"],
+                                        confidence_lower=p.get("confidence_lower"),
+                                        confidence_upper=p.get("confidence_upper"),
+                                    )
+                                )
+                        if new_rows:
+                            db.add_all(new_rows)
+                            db.commit()
+                    except Exception as db_err:
+                        logger.warning(f"Could not save prediction history to DB: {db_err}")
+                        db.rollback()
+                except Exception as ex:
+                    logger.warning(f"Could not generate forecasts for {ticker}: {ex}")
+
+            result = AnalysisResponseSchema(
+                ticker=ticker,
+                info=info_schema,
+                price_history=history,
+                indicators=ui_indicators,
+                forecast_1d=forecast_1d,
+                forecast_7d=forecast_7d,
+                forecast_30d=forecast_30d,
+                metrics=metrics_schema,
+                timestamp=datetime.utcnow().isoformat(),
+            )
+            with _analysis_cache_lock:
+                _analysis_cache[ticker] = (time.time(), result)
+            return result
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.exception(f"Analysis failed for {ticker}")
+            raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")

@@ -15,6 +15,9 @@ export default function StockSearch({
     const cleanTicker = ticker.trim().toUpperCase();
     if (cleanTicker) {
       onSearch(cleanTicker);
+      if (compact) {
+        setTicker('');
+      }
     }
   };
 
@@ -38,7 +41,11 @@ export default function StockSearch({
           disabled={loading || !ticker.trim()}
           className="px-4 py-2 bg-matcha-300 hover:bg-matcha-400 active:bg-matcha-500 disabled:opacity-50 text-mocha-950 font-mono font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-matcha-300/30"
         >
-          <Search className="w-3.5 h-3.5 stroke-[2.2]" />
+          {loading ? (
+            <div className="w-3.5 h-3.5 border-2 border-mocha-950 border-t-transparent rounded-full animate-spin"></div>
+          ) : (
+            <Search className="w-3.5 h-3.5 stroke-[2.2]" />
+          )}
           <span>GO</span>
         </button>
       </form>

@@ -2,56 +2,88 @@ import React, { useState, useEffect } from 'react';
 import Navbar from '../components/Navbar';
 import StockSearch from '../components/StockSearch';
 import { useRouter } from '../router';
-import { getWatchlist } from '../api/stockApi';
+import { getWatchlist, getStockQuotes } from '../api/stockApi';
 import {
-  TrendingUp,
   Cpu,
   ShieldCheck,
   Database,
   ArrowRight,
   Activity,
-  BarChart3,
-  Calendar,
   Bookmark,
   Sparkles,
-  Layers,
-  ChevronRight
+  ChevronRight,
+  RefreshCw,
 } from 'lucide-react';
+
+const FEATURED_STOCKS = [
+  { ticker: 'NVDA', name: 'NVIDIA Corporation', sector: 'Semiconductors' },
+  { ticker: 'AAPL', name: 'Apple Inc.', sector: 'Consumer Electronics' },
+  { ticker: 'MSFT', name: 'Microsoft Corporation', sector: 'Software & Cloud' },
+  { ticker: 'TSLA', name: 'Tesla, Inc.', sector: 'Automotive & Clean Energy' },
+];
 
 export default function Home() {
   const { navigate } = useRouter();
   const [watchlist, setWatchlist] = useState([]);
-  const [loadingWatchlist, setLoadingWatchlist] = useState(false);
+  const [loadingWatchlist, setLoadingWatchlist] = useState(true);
+  const [watchlistError, setWatchlistError] = useState('');
+  const [quotes, setQuotes] = useState({});
+  const [loadingQuotes, setLoadingQuotes] = useState(true);
 
   useEffect(() => {
-    fetchWatchlist();
-  }, []);
+    const controller = new AbortController();
 
-  const fetchWatchlist = async () => {
-    setLoadingWatchlist(true);
-    try {
-      const data = await getWatchlist();
-      setWatchlist(data || []);
-    } catch (err) {
-      console.warn('Watchlist fetch failed:', err);
-    } finally {
-      setLoadingWatchlist(false);
-    }
-  };
+    const loadHomeData = async () => {
+      setLoadingWatchlist(true);
+      setLoadingQuotes(true);
+      setWatchlistError('');
+
+      const tickers = FEATURED_STOCKS.map((s) => s.ticker);
+      await Promise.allSettled([
+        getWatchlist(controller.signal)
+          .then((data) => {
+            if (!controller.signal.aborted) setWatchlist(data || []);
+          })
+          .catch((err) => {
+            if (!controller.signal.aborted && err.name !== 'CanceledError') {
+              console.warn('Watchlist fetch failed:', err);
+              setWatchlistError('Could not load saved watchlist from backend.');
+            }
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) setLoadingWatchlist(false);
+          }),
+
+        getStockQuotes(tickers, controller.signal)
+          .then((data) => {
+            if (!controller.signal.aborted && Array.isArray(data)) {
+              const map = {};
+              data.forEach((q) => {
+                map[q.ticker] = q;
+              });
+              setQuotes(map);
+            }
+          })
+          .catch((err) => {
+            if (!controller.signal.aborted && err.name !== 'CanceledError') {
+              console.warn('Featured quotes fetch failed:', err);
+            }
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) setLoadingQuotes(false);
+          }),
+      ]);
+    };
+
+    loadHomeData();
+    return () => controller.abort();
+  }, []);
 
   const handleSearch = (ticker) => {
     if (ticker) {
       navigate(`/stock/${ticker.toUpperCase()}`);
     }
   };
-
-  // Popular showcase stocks with realistic stats for immediate visual richness
-  const showcaseStocks = [
-    { ticker: 'NVDA', name: 'NVIDIA Corporation', sector: 'Semiconductors', price: '128.50', change: '+3.85%', isPos: true },
-    { ticker: 'AAPL', name: 'Apple Inc.', sector: 'Consumer Electronics', price: '224.23', change: '+1.12%', isPos: true },
-    { ticker: 'MSFT', name: 'Microsoft Corporation', sector: 'Software & Cloud', price: '448.90', change: '+0.84%', isPos: true },
-    { ticker: 'TSLA', name: 'Tesla, Inc.', sector: 'Automotive & Clean Energy', price: '254.10', change: '-1.45%', isPos: false },
-  ];
 
   return (
     <div className="min-h-screen flex flex-col justify-between selection:bg-matcha-300/40 selection:text-mocha-950">
@@ -105,72 +137,96 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {showcaseStocks.map((stock) => (
-              <div
-                key={stock.ticker}
-                onClick={() => handleSearch(stock.ticker)}
-                className="glass-card p-5 hover:border-matcha-400 hover:shadow-matcha-glow hover:-translate-y-1 transition-all cursor-pointer group"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-lg font-bold text-mocha-950 group-hover:text-matcha-700 transition">
-                        ${stock.ticker}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                        stock.isPos
-                          ? 'bg-matcha-100 text-matcha-800 border border-matcha-300'
-                          : 'bg-blush-100 text-blush-700 border border-blush-200'
-                      }`}>
-                        {stock.change}
-                      </span>
+            {FEATURED_STOCKS.map((stock) => {
+              const live = quotes[stock.ticker];
+              const hasPrice = live && live.current_price != null;
+              const isPos = live && (live.change_pct ?? 0) >= 0;
+              return (
+                <div
+                  key={stock.ticker}
+                  onClick={() => handleSearch(stock.ticker)}
+                  className="glass-card p-5 hover:border-matcha-400 hover:shadow-matcha-glow hover:-translate-y-1 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-lg font-bold text-mocha-950 group-hover:text-matcha-700 transition">
+                          ${stock.ticker}
+                        </span>
+                        {loadingQuotes ? (
+                          <span className="h-4 w-12 rounded bg-mocha-100 animate-pulse" />
+                        ) : hasPrice ? (
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            isPos
+                              ? 'bg-matcha-100 text-matcha-800 border border-matcha-300'
+                              : 'bg-blush-100 text-blush-700 border border-blush-200'
+                          }`}>
+                            {isPos ? '+' : ''}{live.change_pct?.toFixed(2)}%
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-xs text-mocha-600 mt-1 font-sans line-clamp-1">
+                        {stock.name}
+                      </div>
                     </div>
-                    <div className="text-xs text-mocha-600 mt-1 font-sans line-clamp-1">
-                      {stock.name}
+                    <div className="p-1.5 rounded-lg bg-mocha-100/70 group-hover:bg-matcha-300 transition text-mocha-700 group-hover:text-mocha-950">
+                      <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
                     </div>
                   </div>
-                  <div className="p-1.5 rounded-lg bg-mocha-100/70 group-hover:bg-matcha-300 transition text-mocha-700 group-hover:text-mocha-950">
-                    <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </div>
-                </div>
 
-                <div className="mt-4 pt-3 border-t border-mocha-100 flex items-center justify-between text-xs font-mono">
-                  <span className="text-mocha-400">{stock.sector}</span>
-                  <span className="font-bold text-mocha-900 num">${stock.price}</span>
+                  <div className="mt-4 pt-3 border-t border-mocha-100 flex items-center justify-between text-xs font-mono">
+                    <span className="text-mocha-400 truncate pr-2">{stock.sector}</span>
+                    {loadingQuotes ? (
+                      <span className="h-4 w-14 rounded bg-mocha-100 animate-pulse shrink-0" />
+                    ) : (
+                      <span className="font-bold text-mocha-900 num shrink-0">
+                        {hasPrice ? `$${live.current_price.toFixed(2)}` : '—'}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
-        {/* PostgreSQL Watchlist Preview (If available) */}
-        {watchlist.length > 0 && (
+        {/* PostgreSQL Watchlist Preview */}
+        {(loadingWatchlist || watchlist.length > 0 || watchlistError) && (
           <section className="glass-card p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Bookmark className="w-4 h-4 text-matcha-600 fill-current" />
                 <h3 className="font-mono text-xs font-bold text-mocha-800 uppercase tracking-wider">
-                  SAVED WATCHLIST ({watchlist.length} TICKERS)
+                  SAVED WATCHLIST {loadingWatchlist ? '' : `(${watchlist.length} TICKERS)`}
                 </h3>
               </div>
               <span className="text-xs text-mocha-500 font-sans">Synced with PostgreSQL database</span>
             </div>
 
-            <div className="flex flex-wrap gap-2.5">
-              {watchlist.map((item) => (
-                <button
-                  key={item.id || item.ticker}
-                  onClick={() => handleSearch(item.ticker)}
-                  className="px-4 py-2 bg-white hover:bg-matcha-100 border border-mocha-200 hover:border-matcha-400 rounded-xl text-mocha-800 font-mono text-xs font-semibold flex items-center gap-2 transition cursor-pointer shadow-sm hover:scale-105"
-                >
-                  <span className="font-bold text-mocha-950">${item.ticker}</span>
-                  {item.current_price && (
-                    <span className="text-mocha-500 font-normal">· ${item.current_price.toFixed(2)}</span>
-                  )}
-                  <ChevronRight className="w-3.5 h-3.5 text-mocha-400" />
-                </button>
-              ))}
-            </div>
+            {loadingWatchlist ? (
+              <div className="flex items-center gap-2 text-xs font-mono text-mocha-500">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-matcha-600" />
+                <span>Loading live watchlist quotes...</span>
+              </div>
+            ) : watchlistError ? (
+              <p className="text-xs font-mono text-blush-700">{watchlistError}</p>
+            ) : (
+              <div className="flex flex-wrap gap-2.5">
+                {watchlist.map((item) => (
+                  <button
+                    key={item.id || item.ticker}
+                    onClick={() => handleSearch(item.ticker)}
+                    className="px-4 py-2 bg-white hover:bg-matcha-100 border border-mocha-200 hover:border-matcha-400 rounded-xl text-mocha-800 font-mono text-xs font-semibold flex items-center gap-2 transition cursor-pointer shadow-sm hover:scale-105"
+                  >
+                    <span className="font-bold text-mocha-950">${item.ticker}</span>
+                    {item.current_price != null && (
+                      <span className="text-mocha-500 font-normal num">· ${item.current_price.toFixed(2)}</span>
+                    )}
+                    <ChevronRight className="w-3.5 h-3.5 text-mocha-400" />
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         )}
 

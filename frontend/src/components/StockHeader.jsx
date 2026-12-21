@@ -62,22 +62,24 @@ export default function StockHeader({ info, onToggleWatchlist, inWatchlist }) {
               Current Quote
             </div>
             <div className="font-mono text-3xl sm:text-4xl font-bold text-mocha-950 mt-1 num">
-              ${info.current_price?.toFixed(2)}
+              {info.current_price != null ? `$${info.current_price.toFixed(2)}` : 'N/A'}
             </div>
-            <div
-              className={`font-mono text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg mt-1.5 ${
-                isPositive
-                  ? 'bg-matcha-100 text-matcha-800 border border-matcha-300'
-                  : 'bg-blush-100 text-blush-700 border border-blush-200'
-              }`}
-            >
-              {isPositive ? <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" /> : <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />}
-              <span>
-                {isPositive ? '+' : ''}
-                {info.change?.toFixed(2)} ({isPositive ? '+' : ''}
-                {info.change_pct?.toFixed(2)}%)
-              </span>
-            </div>
+            {info.change != null && info.change_pct != null && (
+              <div
+                className={`font-mono text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg mt-1.5 ${
+                  isPositive
+                    ? 'bg-matcha-100 text-matcha-800 border border-matcha-300'
+                    : 'bg-blush-100 text-blush-700 border border-blush-200'
+                }`}
+              >
+                {isPositive ? <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" /> : <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />}
+                <span>
+                  {isPositive ? '+' : ''}
+                  {info.change.toFixed(2)} ({isPositive ? '+' : ''}
+                  {info.change_pct.toFixed(2)}%)
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Quick stats grid */}

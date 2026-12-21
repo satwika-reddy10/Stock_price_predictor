@@ -4,13 +4,23 @@ import { Bookmark, Trash2, Plus, ArrowUpRight, ArrowDownRight, Layers } from 'lu
 export default function Watchlist({ watchlist = [], onSelectTicker, onRemove, onAdd }) {
   const [newTicker, setNewTicker] = useState('');
   const [notes, setNotes] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState('');
 
-  const handleAdd = (e) => {
+  const handleAdd = async (e) => {
     e.preventDefault();
-    if (newTicker.trim()) {
-      onAdd(newTicker.trim().toUpperCase(), notes.trim());
+    const cleaned = newTicker.trim().toUpperCase();
+    if (!cleaned || adding) return;
+    setAdding(true);
+    setAddError('');
+    try {
+      await onAdd(cleaned, notes.trim());
       setNewTicker('');
       setNotes('');
+    } catch (err) {
+      setAddError(err?.response?.data?.detail || err?.message || `Could not add "${cleaned}".`);
+    } finally {
+      setAdding(false);
     }
   };
 
@@ -49,13 +59,19 @@ export default function Watchlist({ watchlist = [], onSelectTicker, onRemove, on
         />
         <button
           type="submit"
-          disabled={!newTicker.trim()}
+          disabled={adding || !newTicker.trim()}
           className="px-3.5 py-2 bg-matcha-300 hover:bg-matcha-400 active:bg-matcha-500 border border-matcha-300 text-mocha-950 font-mono text-xs font-bold rounded-xl flex items-center gap-1 transition disabled:opacity-40 cursor-pointer shadow-sm"
         >
           <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-          <span>ADD</span>
+          <span>{adding ? 'ADDING...' : 'ADD'}</span>
         </button>
       </form>
+
+      {addError && (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-blush-100 border border-blush-300 text-blush-700 font-mono text-[11px]">
+          {addError}
+        </div>
+      )}
 
       {/* Watchlist Items */}
       {watchlist.length === 0 ? (
@@ -86,19 +102,21 @@ export default function Watchlist({ watchlist = [], onSelectTicker, onRemove, on
                     )}
                   </div>
 
-                  {item.current_price && (
+                  {item.current_price != null && (
                     <div className="text-right font-mono">
                       <div className="text-xs font-bold text-mocha-900 num">
                         ${item.current_price.toFixed(2)}
                       </div>
-                      <div
-                        className={`text-[10px] font-semibold flex items-center justify-end num ${
-                          isPos ? 'text-matcha-700' : 'text-blush-600'
-                        }`}
-                      >
-                        {isPos ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                        {isPos ? '+' : ''}{item.change_pct?.toFixed(2)}%
-                      </div>
+                      {item.change_pct != null && (
+                        <div
+                          className={`text-[10px] font-semibold flex items-center justify-end num ${
+                            isPos ? 'text-matcha-700' : 'text-blush-600'
+                          }`}
+                        >
+                          {isPos ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+                          {isPos ? '+' : ''}{item.change_pct.toFixed(2)}%
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

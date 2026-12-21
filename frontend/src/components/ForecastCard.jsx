@@ -8,6 +8,7 @@ export default function ForecastCard({
   onTrain,
   training,
   trainStatus,
+  trainError = false,
 }) {
   const [horizon, setHorizon] = useState(7);
 
@@ -90,8 +91,14 @@ export default function ForecastCard({
 
       {/* Train status feedback banner */}
       {trainStatus && (
-        <div className="mb-4 text-xs font-mono text-mocha-800 bg-matcha-100/90 border border-matcha-300 px-3.5 py-2.5 rounded-xl flex items-center gap-2 shadow-sm">
-          <AlertCircle className="w-4 h-4 text-matcha-700 shrink-0" />
+        <div
+          className={`mb-4 text-xs font-mono px-3.5 py-2.5 rounded-xl flex items-center gap-2 shadow-sm border ${
+            trainError
+              ? 'text-blush-800 bg-blush-100/90 border-blush-300'
+              : 'text-mocha-800 bg-matcha-100/90 border-matcha-300'
+          }`}
+        >
+          <AlertCircle className={`w-4 h-4 shrink-0 ${trainError ? 'text-blush-600' : 'text-matcha-700'}`} />
           <span>{trainStatus}</span>
         </div>
       )}
